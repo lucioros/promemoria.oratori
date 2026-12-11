@@ -159,7 +159,7 @@ ol.steps li{margin:3px 0}
       <h2>Dati della tua congregazione</h2>
       <p>Usati nei segnaposto del messaggio.</p>
       <div class="grid2">
-        <div><label class="f" for="sCong">Congregazione ospitante</label><input type="text" id="sCong" placeholder="es. San Cataldo Casale"></div>
+        <div><label class="f" for="sCong">Congregazione ospitante</label><input type="text" id="sCong" list="cgList" placeholder="es. San Cataldo Casale"><datalist id="cgList"></datalist></div>
         <div><label class="f" for="sOra">Orario adunanza</label><input type="text" id="sOra" placeholder="es. 10:00"></div>
         <div><label class="f" for="sSala">Indirizzo Sala del Regno</label><input type="text" id="sSala" placeholder="es. Via …, San Cataldo"></div>
         <div><label class="f" for="sFirma">Firma</label><input type="text" id="sFirma" placeholder="es. Lucio La China"></div>
@@ -238,6 +238,11 @@ ol.steps li{margin:3px 0}
       <label class="drop" id="dropSp"><input type="file" id="fSp" accept=".zip,.csv,.xlsx,.xlsm,.xls,application/zip,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple><span class="ic">ZIP<br>XLS</span><span><span class="t">Scegli gli oratori</span><br><span class="s" id="stSp">Nessun file caricato</span></span></label>
     </div>
     <div class="box">
+      <h2>3. Congregazioni <span class="sub" style="font-weight:400">(facoltativo)</span></h2>
+      <p>Il file esportato dalla pagina delle congregazioni (CSV o Excel). Serve a compilare in automatico indirizzo e orario della tua congregazione.</p>
+      <label class="drop" id="dropCg"><input type="file" id="fCg" accept=".csv,.xlsx,.xlsm,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><span class="ic">CSV<br>XLS</span><span><span class="t">Scegli le congregazioni</span><br><span class="s" id="stCg">Nessun file caricato</span></span></label>
+    </div>
+    <div class="box">
       <h2>Salvataggio su GitHub</h2>
       <p>Programma, oratori, messaggi e invii sono salvati cifrati nel file <b>dati.json</b> del repository <b id="repoName"></b>: li ritrovi da qualsiasi dispositivo con la password. Quando esporti un programma aggiornato, ricaricalo qui: gli invii già fatti vengono mantenuti.</p>
       <p id="accStato"></p>
@@ -294,11 +299,11 @@ const state = {
   settings: {}, progName: "", spName: "",
   open: new Set(), tab: LS.get("tab", null)
 };
-const SHARED = ["program","speakers","sent","sentVia","custom","phones","tpl","settings","progName","spName"];
+const SHARED = ["program","speakers","congs","sent","sentVia","custom","phones","tpl","settings","progName","spName"];
 const FN_URL = "https://xtrurzwdosudimqhawqt.supabase.co/functions/v1/promemoria-sms";
 function setShared(d){
   d = d || {};
-  state.program = d.program || []; state.speakers = d.speakers || [];
+  state.program = d.program || []; state.speakers = d.speakers || []; state.congs = d.congs || [];
   state.sent = d.sent || {}; state.sentVia = d.sentVia || {}; state.custom = d.custom || {}; state.phones = d.phones || {};
   state.tpl = d.tpl || DEFAULT_TPL;
   state.settings = Object.assign({cong:"", ora:"", sala:"", firma:"", maps:"", songAsk:DEFAULT_SONG_ASK}, d.settings || {});
@@ -535,12 +540,45 @@ $("#fSp").onchange = async ev => {
     if(state.program.length) go("invio");
   }catch(e){ $("#stSp").innerHTML = `<span class="ko">Errore: ${esc(e.message)}</span>`; }
 };
+/* ---------- congregazioni ---------- */
+const fmtOra = t => { t = String(t||"").trim().replace(".",":"); if(/^\d{1,2}$/.test(t)) return t.padStart(2,"0")+":00"; if(/^\d:\d\d$/.test(t)) return "0"+t;
+  if(/^0?\.\d+$|^\d*\.\d+$/.test(t)){ const m=Math.round(parseFloat(t)*1440); return String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0"); } return t; };
+function importCongs(rows){
+  return rows.map(r=>({
+    name: String(pick(r,["name","nome","congregation","congregazione"])).trim(),
+    address: String(pick(r,["kingdomhalladdress","indirizzo","saladelregno","address"])).trim(),
+    day: String(pick(r,["weekendmeetingday","giorno","giornoadunanza"])).trim().toLowerCase(),
+    time: fmtOra(pick(r,["weekendmeetingtime","orario","ora","orarioadunanza"]))
+  })).filter(c=>c.name);
+}
+const findCong = name => state.congs.find(c=>norm(c.name)===norm(name));
+// compila indirizzo e orario dalla congregazione scelta (sovrascrive solo se forzato o se vuoti)
+function fillFromCong(force){
+  const c = findCong(state.settings.cong); if(!c) return false;
+  let ch = false;
+  if(c.address && (force || !state.settings.sala)){ state.settings.sala = c.address; ch = true; }
+  if(c.time && (force || !state.settings.ora)){ state.settings.ora = c.time; ch = true; }
+  if(ch){ $("#sSala").value = state.settings.sala; $("#sOra").value = state.settings.ora; }
+  return ch;
+}
+$("#fCg").onchange = async ev => {
+  const f = ev.target.files[0]; if(!f) return;
+  try{
+    const tabs = await readTables(f.name, new Uint8Array(await f.arrayBuffer()));
+    const list = importCongs(tabs.flatMap(t=>t.righe));
+    if(!list.length) throw new Error("nessuna congregazione trovata");
+    state.congs = list; fillFromCong(false); save();
+    toast(`Congregazioni caricate: ${list.length}`);
+    renderTplPanel(); renderAll();
+  }catch(e){ $("#stCg").innerHTML = `<span class="ko">Errore: ${esc(e.message)}</span>`; }
+};
+setupDrop($("#dropCg"), $("#fCg"));
 setupDrop($("#dropProg"), $("#fProg"));
 setupDrop($("#dropSp"), $("#fSp"));
 
 /* ---------- matching ---------- */
 function findSpeaker(t){
-  const n = norm(t.speaker), c = norm(t.cong), sp = state.speakers;
+  const n = norm(t.speaker), c = norm(t.cong || state.settings.cong), sp = state.speakers;
   const full = s => norm(s.first+" "+s.last), rev = s => norm(s.last+" "+s.first);
   const tries = [
     s => norm(s.cong)===c && (full(s)===n || rev(s)===n),
@@ -635,7 +673,7 @@ function card(e){
       <div class="date"><div class="d">${dt.getDate()}</div><div class="m">${dt.toLocaleDateString("it-IT",{month:"short"})}</div></div>
       <div class="info">
         <div class="nm">${esc(e.s?`${e.s.first} ${e.s.last}`:e.speaker)}</div>
-        <div class="cg">${esc(e.s?e.s.cong:(e.cong||"Congregazione non indicata"))}${e.phone?` · ${esc(showPhone(e.phone))}`:""}</div>
+        <div class="cg">${esc(e.s?e.s.cong:(e.cong||state.settings.cong||"Congregazione non indicata"))}${!e.cong?" (oratore locale)":""}${e.phone?` · ${esc(showPhone(e.phone))}`:""}</div>
         <div class="tm">${e.num?`<b>${esc(e.num)}</b> · ${esc(e.title)}`:`<span style="color:var(--muted)">Tema non ancora indicato</span>`}</div>
         <div class="pills">${pills.join("")}</div>
       </div>
@@ -705,6 +743,10 @@ function renderLists(){
 
 function renderImportStatus(){
   const today = todayISO();
+  if(state.congs.length){
+    const mine = findCong(state.settings.cong);
+    $("#stCg").innerHTML = `<span class="ok">✓ ${state.congs.length} congregazioni</span>` + (mine ? `<br>La tua: <b>${esc(mine.name)}</b> — ${esc(mine.address||"indirizzo mancante")}, ${esc(mine.day)} ${esc(mine.time)}` : (state.settings.cong ? `<br><span class="ko">«${esc(state.settings.cong)}» non è nell'elenco: controlla il nome in Messaggio</span>` : `<br>Scegli la tua congregazione in Messaggio`));
+  }
   if(state.program.length){
     const fut = state.program.filter(t=>t.date>=today);
     const last = state.program[state.program.length-1];
@@ -714,7 +756,7 @@ function renderImportStatus(){
     const cg = new Set(state.speakers.map(s=>s.cong.trim())).size;
     const missing = state.program.filter(t=>!findSpeaker(t));
     $("#stSp").innerHTML = `<span class="ok">✓ ${state.speakers.length} oratori</span> da ${cg} congregazioni` +
-      (state.program.length ? (missing.length ? `<br><span class="ko">Non trovati nel programma: ${missing.map(t=>esc(t.speaker)+" ("+esc(t.cong||"congregazione non indicata")+")").join(", ")}</span>` : `<br><span class="ok">Tutti gli oratori del programma sono stati trovati</span>`) : "");
+      (state.program.length ? (missing.length ? `<br><span class="ko">Non trovati nel programma: ${missing.map(t=>esc(t.speaker)+" ("+esc(t.cong||(state.settings.cong?state.settings.cong+", oratore locale":"congregazione non indicata"))+")").join(", ")}</span>` : `<br><span class="ok">Tutti gli oratori del programma sono stati trovati</span>`) : "");
   }
 }
 
@@ -746,6 +788,7 @@ function renderTplPanel(){
   $("#chips").innerHTML = CHIPS.map(([k,l])=>`<button title="${esc(l)}" data-ins="${k}">{${k}}</button>`).join("");
   $("#sCong").value = state.settings.cong; $("#sOra").value = state.settings.ora;
   $("#sSala").value = state.settings.sala; $("#sFirma").value = state.settings.firma; $("#sSong").value = state.settings.songAsk; $("#sMaps").value = state.settings.maps;
+  $("#cgList").innerHTML = state.congs.map(c=>`<option value="${esc(c.name)}">`).join("");
   renderSms();
 }
 
@@ -834,6 +877,7 @@ $("#chips").onclick = ev => {
   ta.dispatchEvent(new Event("input"));
 };
 $("#tplReset").onclick = ()=>{ state.tpl = DEFAULT_TPL; save(); $("#tpl").value = state.tpl; renderPreview(); renderLists(); };
+$("#sCong").addEventListener("change", ()=>{ if(fillFromCong(true)){ save(); renderPreview(); renderLists(); renderImportStatus(); toast("Indirizzo e orario presi dall'elenco congregazioni"); } });
 [["#sCong","cong"],["#sOra","ora"],["#sSala","sala"],["#sFirma","firma"],["#sSong","songAsk"],["#sMaps","maps"]].forEach(([id,k])=>{
   $(id).addEventListener("input", ()=>{ state.settings[k] = $(id).value; save(); renderPreview(); renderLists(); });
 });
