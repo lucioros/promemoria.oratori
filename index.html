@@ -811,6 +811,7 @@ document.addEventListener("click", async ev=>{
   const c = a.closest(".talk"); if(!c) return;
   const k = c.dataset.k, e = findByKey(k); if(!e) return;
   const act = a.dataset.act;
+  if(act==="phone" || act==="text") return; // campi da scrivere: niente ridisegno al tocco
   if(act==="toggle"){ state.open.has(k)?state.open.delete(k):state.open.add(k); c.classList.toggle("open"); return; }
   if(act==="copy"){ const txt = c.querySelector("textarea").value; try{ await navigator.clipboard.writeText(txt); toast("Testo copiato"); }catch(_){ c.querySelector("textarea").select(); toast("Seleziona e copia il testo manualmente"); } return; }
   if(act==="wa"){
@@ -840,7 +841,11 @@ document.addEventListener("input", ev=>{
   link.href = e.phone ? waLink(e, c.querySelector("textarea").value) : "#";
   link.setAttribute("aria-disabled", String(!e.phone));
 });
-document.addEventListener("focusout", ev=>{ if(ev.target.matches && ev.target.matches("[data-act=phone]")) renderLists(); });
+document.addEventListener("focusout", ev=>{
+  const field = el => el && el.matches && el.matches("[data-act=phone],[data-act=text]");
+  // aggiorna le schede solo quando si esce dai campi, non passando da un campo all'altro
+  if(field(ev.target) && !field(ev.relatedTarget)) renderLists();
+});
 
 /* ---------- SMS automatici ---------- */
 function renderSms(){
