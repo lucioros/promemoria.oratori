@@ -484,7 +484,8 @@ function importProgram(rows){
     let num = String(pick(r,["outlinenumber","numero","numerodiscorso","ndiscorso","schema","number","n"])).replace(/\.0+$/,"");
     let title = pick(r,["outlinename","tema","titolo","title","temadeldiscorso"]);
     title = title.replace(/^\s*\d+\s*[-–.]\s*/,"").trim();
-    out.push({date, cong:pick(r,["congregation","congregazione"]).trim(), speaker:speaker.trim(), num, title, song:String(pick(r,["song","cantico","ncantico"])).replace(/\.0+$/,"")});
+    out.push({date, cong:pick(r,["congregation","congregazione"]).trim(), speaker:speaker.trim(), num, title, song:String(pick(r,["song","cantico","ncantico"])).replace(/\.0+$/,""),
+      unconfirmed: /^(false|no|0|falso)$/i.test(String(pick(r,["confirmed","confermato"])).trim())});
   }
   out.sort((a,b)=>a.date.localeCompare(b.date));
   return out;
@@ -622,6 +623,7 @@ function card(e){
   else if(isToday) pills.push(`<span class="pill today">Da inviare oggi</span>`);
   else if(late) pills.push(`<span class="pill late">Da inviare (era lunedì ${fmtDM(e.sendOn)})</span>`);
   else if(e.date>=today && !auto) pills.push(`<span class="pill">Invio lunedì ${fmtDM(e.sendOn)}</span>`);
+  if(e.unconfirmed) pills.push(`<span class="pill late">Discorso non ancora confermato</span>`);
   if(!e.phone) pills.push(`<span class="pill bad">Numero mancante</span>`);
   if(!e.num) pills.push(`<span class="pill">Tema da definire</span>`);
   pills.push(e.song ? `<span class="pill">Cantico ${esc(e.song)}</span>` : `<span class="pill">Cantico da chiedere</span>`);
@@ -633,7 +635,7 @@ function card(e){
       <div class="date"><div class="d">${dt.getDate()}</div><div class="m">${dt.toLocaleDateString("it-IT",{month:"short"})}</div></div>
       <div class="info">
         <div class="nm">${esc(e.s?`${e.s.first} ${e.s.last}`:e.speaker)}</div>
-        <div class="cg">${esc(e.s?e.s.cong:e.cong)}${e.phone?` · ${esc(showPhone(e.phone))}`:""}</div>
+        <div class="cg">${esc(e.s?e.s.cong:(e.cong||"Congregazione non indicata"))}${e.phone?` · ${esc(showPhone(e.phone))}`:""}</div>
         <div class="tm">${e.num?`<b>${esc(e.num)}</b> · ${esc(e.title)}`:`<span style="color:var(--muted)">Tema non ancora indicato</span>`}</div>
         <div class="pills">${pills.join("")}</div>
       </div>
@@ -712,7 +714,7 @@ function renderImportStatus(){
     const cg = new Set(state.speakers.map(s=>s.cong.trim())).size;
     const missing = state.program.filter(t=>!findSpeaker(t));
     $("#stSp").innerHTML = `<span class="ok">✓ ${state.speakers.length} oratori</span> da ${cg} congregazioni` +
-      (state.program.length ? (missing.length ? `<br><span class="ko">Non trovati nel programma: ${missing.map(t=>esc(t.speaker)+" ("+esc(t.cong)+")").join(", ")}</span>` : `<br><span class="ok">Tutti gli oratori del programma sono stati trovati</span>`) : "");
+      (state.program.length ? (missing.length ? `<br><span class="ko">Non trovati nel programma: ${missing.map(t=>esc(t.speaker)+" ("+esc(t.cong||"congregazione non indicata")+")").join(", ")}</span>` : `<br><span class="ok">Tutti gli oratori del programma sono stati trovati</span>`) : "");
   }
 }
 
