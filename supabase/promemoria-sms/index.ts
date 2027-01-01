@@ -4,6 +4,7 @@
 //   GET ?k=CHIAVE&fatto=ID     -> segna l'oratore come avvisato (scrive dati.json su GitHub)
 //   GET ?k=CHIAVE&anteprima=1  -> tutti i prossimi SMS, per controllo (non invia niente)
 //   GET ?k=CHIAVE&avviso=1     -> testo della notifica per chi gestisce l'app (vuoto se oggi nessuno)
+// Con la pausa attiva nell'app (settings.pausa, settings.pausaFino) notifica e SMS restano vuoti.
 // Secret richiesto: APP_PASSWORD (la password dell'app). La CHIAVE è nei dati cifrati.
 
 const OWNER = "lucioros", REPO = "promemoria.oratori", BRANCH = "main", PATH = "dati.json";
@@ -93,32 +94,39 @@ Deno.serve(async (req: Request) => {
       return json({ errore: "Conflitto su GitHub, riprova" }, 409);
     }
 
+    // pausa impostata nell'app: niente notifica e niente SMS (data di fine compresa)
+    const inPausa = !!st.pausa && (!st.pausaFino || oggi <= st.pausaFino);
     const base = `${url.origin}${url.pathname}?k=${encodeURIComponent(k)}`;
     const pronti = outbox.filter((o) => !sent[o.key] && o.date >= oggi);
 
     // avviso per chi gestisce l'app (notifica alle 8:30): testo semplice, vuoto se oggi non c'è nessuno
     if (url.searchParams.get("avviso")) {
+      if (inPausa) return new Response("", { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
       const oggiList = pronti.filter((o) => o.sendOn <= oggi);
       const fmt = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("it-IT", { day: "numeric", month: "long", timeZone: "UTC" });
       let testo = "";
       if (oggiList.length) {
-        const nomi = oggiList.map((o) => `${o.name} (discorso del ${fmt(o.date)})`).join(", ");
-        testo = st.smsAuto
-          ? `Oggi alle 9 partirà l'SMS automatico per: ${nomi}. Se vuoi, manda anche il messaggio WhatsApp dall'app Promemoria oratori.`
-          : `Oggi devi avvisare: ${nomi}. Apri l'app Promemoria oratori per mandare il messaggio WhatsApp.`;
+        const conNum = oggiList.filter((o) => o.phone), senza = oggiList.filter((o) => !o.phone);
+        const elenco = (l: any[]) => l.map((o) => `${o.name} (discorso del ${fmt(o.date)})`).join(", ");
+        const parti: string[] = [];
+        if (conNum.length) parti.push(st.smsAuto
+          ? `Oggi alle 9 partirà l'SMS automatico per: ${elenco(conNum)}. Se vuoi, manda anche il messaggio WhatsApp dall'app Promemoria oratori.`
+          : `Oggi devi avvisare: ${elenco(conNum)}. Apri l'app Promemoria oratori per mandare il messaggio WhatsApp.`);
+        if (senza.length) parti.push(`Manca il numero di: ${elenco(senza)}. Inseriscilo nell'app e manda il messaggio a mano.`);
+        testo = parti.join(" ");
       }
       return new Response(testo, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
     }
 
     if (url.searchParams.get("anteprima")) {
       return json({
-        attivo: !!st.smsAuto, oggi,
+        attivo: !!st.smsAuto, pausa: inPausa ? (st.pausaFino ? "fino al " + st.pausaFino : "senza scadenza") : false, oggi,
         prossimi: pronti.map((o) => ({ invio: o.sendOn, discorso: o.date, nome: o.name, telefono: o.phone, testo: o.text })),
       });
     }
 
-    const messaggi = !st.smsAuto ? [] : pronti
-      .filter((o) => o.sendOn <= oggi)
+    const messaggi = (!st.smsAuto || inPausa) ? [] : pronti
+      .filter((o) => o.sendOn <= oggi && o.phone)
       .map((o) => ({ nome: o.name, telefono: o.phone, testo: o.text, conferma: `${base}&fatto=${encodeURIComponent(o.key)}` }));
     return json({ oggi, messaggi });
   } catch (e) {

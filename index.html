@@ -170,6 +170,16 @@ ol.steps li{margin:3px 0}
       <label class="f" for="sSong">Domanda sul cantico — va al posto di {richiesta_cantico} solo se nel programma il cantico non è indicato</label>
       <input type="text" id="sSong">
     </div>
+    <div class="box" id="pauseBox">
+      <h2>Pausa</h2>
+      <p>Ferma insieme la notifica delle 8:30 e gli SMS automatici delle 9:00, senza toccare l'iPhone. Con una data di fine, la pausa finisce da sola.</p>
+      <label class="row" style="font-size:14px;font-weight:600"><input type="checkbox" id="pOn"> Metti in pausa</label>
+      <div id="pOpts" class="hidden" style="margin-top:8px">
+        <label class="f" for="pFino">Fino al (compreso) — lascia vuoto per una pausa senza scadenza</label>
+        <div class="row"><input type="date" id="pFino" style="font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px"><button class="btn sm ghost" id="pNoDate">Senza scadenza</button></div>
+        <p class="note" id="pNote"></p>
+      </div>
+    </div>
     <div class="box" id="smsBox">
       <h2>Automazioni dall'iPhone</h2>
       <p>Con l'app <b>Comandi</b> dell'iPhone, ogni lunedì:</p>
@@ -312,8 +322,8 @@ function setShared(d){
 // outbox: messaggi già pronti per l'invio automatico (letti dalla funzione SMS)
 function buildOutbox(){
   const today = todayISO();
-  return state.program.filter(t=>t.date>=today).map(enrich).filter(e=>e.phone).map(e=>({
-    key:e.key, date:e.date, sendOn:e.sendOn, phone:"+"+e.phone,
+  return state.program.filter(t=>t.date>=today).map(enrich).map(e=>({
+    key:e.key, date:e.date, sendOn:e.sendOn, phone:e.phone ? "+"+e.phone : "",
     name: e.s ? `${e.s.first} ${e.s.last}` : e.speaker, text: msgFor(e)
   }));
 }
@@ -657,6 +667,7 @@ function card(e){
   const pills = [];
   const auto = state.settings.smsAuto;
   if(e.sentOn) pills.push(`<span class="pill sent">✓ ${state.sentVia[e.key]==="sms"?"SMS automatico inviato":"Inviato"} ${fmtDM(e.sentOn)}</span>`);
+  else if(e.sendOn>=today && inPausa(e.sendOn)) pills.push(`<span class="pill">⏸ In pausa il ${fmtDM(e.sendOn)}</span>`);
   else if(auto && e.sendOn>today && e.phone) pills.push(`<span class="pill">SMS automatico lunedì ${fmtDM(e.sendOn)} ore 9</span>`);
   else if(isToday) pills.push(`<span class="pill today">Da inviare oggi</span>`);
   else if(late) pills.push(`<span class="pill late">Da inviare (era lunedì ${fmtDM(e.sendOn)})</span>`);
@@ -714,6 +725,7 @@ function renderLists(){
     h = `<div class="box"><h2>Benvenuto</h2><p>Carica il programma dei discorsi (CSV) e il file ZIP degli oratori esportati dall'app.</p><button class="btn wa" onclick="go('importa')">Importa file</button></div>`;
   } else {
     const st = state.settings;
+    if(st.pausa && !(st.pausaFino && st.pausaFino < today)) h += `<div class="box" style="border-color:var(--today);background:var(--today-soft)"><h2>⏸ App in pausa</h2><p>${esc(pauseText())} Notifica delle 8:30 e SMS automatici non partono.</p><div class="row"><button class="btn sm" onclick="riprendi()">Riprendi ora</button><button class="btn sm ghost" onclick="go('messaggio')">Modifica pausa</button></div></div>`;
     if(!st.cong || !st.sala || !st.ora) h += `<div class="box" style="border-color:var(--warn)"><h2>Completa il messaggio</h2><p>Inserisci congregazione, indirizzo e orario: per ora nel messaggio compaiono i puntini “…”.</p><button class="btn sm" onclick="go('messaggio')">Vai al messaggio</button></div>`;
     h += `<div class="grp">Da inviare ora <span class="pill${due.length?" today":""}">${due.length}</span></div>`;
     h += due.length ? due.map(card).join("") : `<div class="empty">Nessun messaggio da inviare oggi. 🎉</div>`;
@@ -789,7 +801,7 @@ function renderTplPanel(){
   $("#sCong").value = state.settings.cong; $("#sOra").value = state.settings.ora;
   $("#sSala").value = state.settings.sala; $("#sFirma").value = state.settings.firma; $("#sSong").value = state.settings.songAsk; $("#sMaps").value = state.settings.maps;
   $("#cgList").innerHTML = state.congs.map(c=>`<option value="${esc(c.name)}">`).join("");
-  renderSms();
+  renderSms(); renderPause();
 }
 
 function renderAll(){ renderLists(); renderImportStatus(); renderSpeakers(); renderPreview(); }
@@ -846,6 +858,27 @@ document.addEventListener("focusout", ev=>{
   // aggiorna le schede solo quando si esce dai campi, non passando da un campo all'altro
   if(field(ev.target) && !field(ev.relatedTarget)) renderLists();
 });
+
+/* ---------- pausa ---------- */
+// in pausa per quel giorno? (data di fine compresa)
+const inPausa = d => !!state.settings.pausa && (!state.settings.pausaFino || d <= state.settings.pausaFino);
+const dayAfter = d => { const x = toD(d); x.setDate(x.getDate()+1); return dISO(x); };
+function pauseText(){
+  const st = state.settings;
+  if(!st.pausa) return "";
+  if(st.pausaFino && st.pausaFino < todayISO()) return `La pausa è finita il ${fmtDM(st.pausaFino)}: notifiche e SMS sono di nuovo attivi.`;
+  return st.pausaFino ? `In pausa fino al ${fmtLong(st.pausaFino)} compreso: si riprende da solo ${fmtLong(dayAfter(st.pausaFino))}.` : "In pausa senza scadenza: togli la spunta per riprendere.";
+}
+function renderPause(){
+  const st = state.settings;
+  $("#pOn").checked = !!st.pausa; $("#pOpts").classList.toggle("hidden", !st.pausa);
+  $("#pFino").value = st.pausaFino || ""; $("#pFino").min = todayISO();
+  $("#pNote").textContent = pauseText();
+}
+$("#pOn").addEventListener("change", ()=>{ state.settings.pausa = $("#pOn").checked; if(!state.settings.pausa) state.settings.pausaFino = ""; save(); renderPause(); renderLists(); toast(state.settings.pausa ? "App in pausa" : "Pausa tolta: notifiche e SMS di nuovo attivi"); });
+$("#pFino").addEventListener("change", ()=>{ state.settings.pausaFino = $("#pFino").value; save(); renderPause(); renderLists(); });
+$("#pNoDate").onclick = ()=>{ state.settings.pausaFino = ""; save(); renderPause(); renderLists(); };
+window.riprendi = ()=>{ state.settings.pausa = false; state.settings.pausaFino = ""; save(); renderPause(); renderLists(); toast("Pausa tolta: notifiche e SMS di nuovo attivi"); };
 
 /* ---------- SMS automatici ---------- */
 function renderSms(){
